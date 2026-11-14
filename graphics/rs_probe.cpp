@@ -628,6 +628,16 @@ void TestHwc()
         BufferFlushConfig flush = {.damage = {.x = 0, .y = 0, .w = w, .h = h}, .timestamp = 0};
         surface->FlushBuffer(buffer, -1, flush);
         Flush();
+        // RS вычисляет прямоугольник аппаратного слоя только при обходе дерева и только
+        // когда у узла уже есть буфер. Обход был до первого буфера (слой 0x0), а дальше
+        // идёт прямая композиция без обхода. Сдвиг на 1 px и возврат вызывают обход.
+        if (frame == 2) {
+            node->SetBounds(x + 1, y, w, h);
+            Flush();
+        } else if (frame == 3) {
+            node->SetBounds(x, y, w, h);
+            Flush();
+        }
         usleep(33 * 1000);  // не быстрее, чем буферы возвращаются (при аппаратном выводе — через кадр)
     }
     Hold();
