@@ -10,7 +10,7 @@
  *
  *   rs_probe                — все тесты
  *   rs_probe <тест> ...     — выбранные: screen colors windows shapes text cpubuffer transform decor
- *                             blur image animation vsync perf stress; отдельно: single, modes
+ *                             blur image animation vsync perf stress; отдельно: single, modes, hwc
  *   rs_probe -h             — список
  *
  * Опции:  --hold <с>  сколько держать каждую картинку на экране (по умолчанию 1)
@@ -20,7 +20,12 @@
  *         --no-capture  не делать снимков (только вывод на экран)
  */
 
+#include <dirent.h>
+#include <poll.h>
 #include <unistd.h>
+
+#include <fstream>
+#include <sstream>
 
 #include <algorithm>
 #include <atomic>
@@ -473,6 +478,170 @@ void TestCpuBuffer()
     Flush();
     Hold();
     CheckPixel("CPU-буфер на экране", Capture(), x + w / 2, y + h / 2, 255, 0, 255);
+    ClearWindow();
+}
+
+// Аппаратный вывод самостоятельной поверхности (как у видеоплеера): поверхность с разрешённым
+// аппаратным выводом RS должен выделить в отдельный слой, а композитор — вывести на overlay-плоскость.
+// Проверка по ядру: в /sys/kernel/debug/dri/*/state ищется плоскость с framebuffer'ом ровно в
+// прямоугольнике поверхности (не зависит от номеров плоскостей и оборудования).
+static std::string FindPlaneAt(int x, int y, int w, int h)
+{
+    char want[64];
+    snprintf(want, sizeof(want), "crtc-pos=%dx%d+%d+%d", w, h, x, y);
+    DIR *dir = opendir("/sys/kernel/debug/dri");
+    if (dir == nullptr) {
+        return "?";  // debugfs недоступен
+    }
+    std::string found;
+    bool readable = false;
+    while (struct dirent *e = readdir(dir)) {
+        std::ifstream f(std::string("/sys/kernel/debug/dri/") + e->d_name + "/state");
+        if (!f) {
+            continue;
+        }
+        readable = true;
+        std::string line, plane;
+        bool hasFb = false;
+        while (std::getline(f, line)) {
+            if (line.rfind("plane[", 0) == 0) {
+                plane = line;
+                hasFb = false;
+            } else if (line.find("fb=") != std::string::npos && line.find("fb=0") == std::string::npos) {
+                hasFb = true;
+            } else if (hasFb && line.find(want) != std::string::npos) {
+                found = plane;
+            }
+        }
+    }
+    closedir(dir);
+    return found.empty() && !readable ? "?" : found;
+}
+
+// Причины, по которым RS не вывел узлы аппаратно (HwcDisabledReasons, счётчики по узлам).
+static void PrintHwcDisabledReasons(const std::string &namePart)
+{
+    // порядок — как в enum HwcDisabledReasons (rs_hardware_compose_disabled_reason_collection.h)
+    static const char *const names[] = {
+        "FLITER_RECT", "TRANSPARENT_CLEAN_FLITER", "TRANSPARENT_DIRTY_FLITER", "ACCUMULATED_ALPHA", "ROTATION",
+        "HWC_NODE_ABOVE", "BACKGROUND_ALPHA", "INVALID_PARAM", "PREVALIDATE", "SRC_PIXEL", "BUFFER_NONMATCH",
+        "RENDER_HDR_SURFACE", "SOLID_BACKGROUND_ALPHA", "HWC_NODE_BELOW_SELF_IN_APP", "UIFIRST", "DRAWING_CACHE",
+        "ABOVED_BOUND_NE_DST_RECT", "TRANSPARENT_NODE", "CROSS_NODE", "SCREEN_NODE_ROTATION", "ANCO_HAS_GPU",
+        "TOP_LAYERS", "IS_CLONE_NODE", "POINT_WINDOW", "PREVIOUS_FLITER_RECT",
+    };
+    const int known = static_cast<int>(sizeof(names) / sizeof(names[0]));
+    auto infos = RSInterfaces::GetInstance().GetHwcDisabledReasonInfo();
+    bool any = false;
+    for (const auto &info : infos) {
+        if (info.nodeName.find(namePart) == std::string::npos) {
+            continue;
+        }
+        std::string line = "    причины отказа RS для узла «" + info.nodeName + "»:";
+        bool has = false;
+        for (int r = 0; r < HwcDisabledReasons::DISABLED_REASON_LENGTH; r++) {
+            if (info.disabledReasonStatistics[r] > 0) {
+                line += " " + std::string(r < known ? names[r] : ("#" + std::to_string(r)).c_str()) + "=" +
+                        std::to_string(info.disabledReasonStatistics[r]);
+                has = true;
+            }
+        }
+        printf("%s%s\n", line.c_str(), has ? "" : " нет");
+        any = true;
+    }
+    if (!any) {
+        printf("    причины отказа RS: для узлов «%s» записей нет (всего записей %zu)\n", namePart.c_str(), infos.size());
+    }
+    fflush(stdout);
+}
+
+void TestHwc()
+{
+    RSSurfaceNodeConfig cfg;
+    cfg.SurfaceNodeName = "rs_probe_hwc";
+    auto node = RSSurfaceNode::Create(cfg, RSSurfaceNodeType::SELF_DRAWING_NODE, false);
+    if (!node) {
+        Report("hwc: создание узла", false);
+        return;
+    }
+    const int w = 600, h = 400, x = 200, y = 200;
+    // Команду SetHardwareEnabled выполняет RSRenderInterface контекста UI узла (HardwareEnabledCmdModifier —
+    // «друг» RSRenderInterface); без контекста у узла она не доходит до RS.
+    if (auto ctx = g.director ? g.director->GetRSUIContext() : nullptr) {
+        node->SetRSUIContext(ctx);
+    }
+    node->SetBounds(x, y, w, h);
+    node->SetFrame(x, y, w, h);
+    g.window->AddChild(node, -1);
+    g_keepAlive.push_back(node);
+    Flush();
+    usleep(50 * 1000);
+    // Разрешить аппаратный вывод — ПОСЛЕ добавления в дерево: команда идёт через
+    // SetRSCmdPropertyWithResult, а для неактивного узла (ещё не в дереве) она не отправляется в RS.
+    printf("    [dbg] nodeState до ожидания: %d\n", static_cast<int>(node->GetNodeState()));
+    // После SetRSUIContext узел может пересоздаваться (INACTIVE) — дождаться ACTIVE.
+    for (int i = 0; i < 20 && node->GetNodeState() != RSNodeState::ACTIVE; ++i) {
+        Flush();
+        usleep(50 * 1000);
+    }
+    printf("    [dbg] nodeState после ожидания: %d\n", static_cast<int>(node->GetNodeState()));
+    // Модификатор мог быть создан, пока узел был INACTIVE, и тогда вызов с тем же значением
+    // не отправляется (параметр «не изменился»). Смена значения гарантирует отправку.
+    node->SetHardwareEnabled(false, SelfDrawingNodeType::DEFAULT);
+    node->SetHardwareEnabled(true, SelfDrawingNodeType::DEFAULT);
+    Flush();
+
+    auto surface = node->GetSurface();
+    if (!surface) {
+        Report("hwc: поверхность", false);
+        ClearWindow();
+        return;
+    }
+    // несколько кадров: RS решает об аппаратном выводе не с первого буфера
+    for (int frame = 0; frame < 30; frame++) {
+        sptr<SurfaceBuffer> buffer;
+        int32_t releaseFence = -1;
+        BufferRequestConfig req = {
+            .width = w, .height = h, .strideAlignment = 0x8, .format = GRAPHIC_PIXEL_FMT_RGBA_8888,
+            .usage = BUFFER_USAGE_CPU_READ | BUFFER_USAGE_CPU_WRITE | BUFFER_USAGE_MEM_DMA, .timeout = 3000,
+        };  // 3 с: переживает паузу RS ~1,2 с на первом кадре нового процесса (ожидание AppMgr)
+        GSError err = surface->RequestBuffer(buffer, releaseFence, req);
+        if (err != GSERROR_OK || !buffer) {
+            Report("hwc: RequestBuffer", false,
+                   "кадр " + std::to_string(frame) + ", код " + std::to_string(static_cast<int>(err)));
+            PrintHwcDisabledReasons("rs_probe");
+            ClearWindow();
+            return;
+        }
+        // писать в буфер можно только после release fence (буфер мог быть ещё на экране)
+        if (releaseFence >= 0) {
+            struct pollfd pfd = {releaseFence, POLLIN, 0};
+            poll(&pfd, 1, 500);
+            close(releaseFence);
+        }
+        auto *base = static_cast<uint8_t *>(buffer->GetVirAddr());
+        for (int row = 0; row < h; row++) {
+            uint32_t *line = reinterpret_cast<uint32_t *>(base + row * buffer->GetStride());
+            for (int col = 0; col < w; col++) {
+                line[col] = 0xFF00C8FF;  // RGBA в памяти: R=FF G=C8 B=00 A=FF — оранжевый
+            }
+        }
+        BufferFlushConfig flush = {.damage = {.x = 0, .y = 0, .w = w, .h = h}, .timestamp = 0};
+        surface->FlushBuffer(buffer, -1, flush);
+        Flush();
+        usleep(33 * 1000);  // не быстрее, чем буферы возвращаются (при аппаратном выводе — через кадр)
+    }
+    Hold();
+    PrintHwcDisabledReasons("rs_probe");
+    std::string plane = FindPlaneAt(x, y, w, h);
+    if (plane == "?") {
+        Report("hwc: поверхность на отдельной плоскости", true, "debugfs недоступен — не проверено");
+    } else {
+        Report("hwc: поверхность на отдельной плоскости", !plane.empty(),
+               plane.empty() ? "плоскости с этим прямоугольником нет: поверхность скомпонована RS на GPU "
+                               "(persist.oneir.composer.device=1? RS выделил слой?)"
+                             : plane);
+    }
+    CheckPixel("hwc: изображение поверхности", Capture(), x + w / 2, y + h / 2, 255, 200, 0);
     ClearWindow();
 }
 
@@ -1207,9 +1376,10 @@ int main(int argc, char **argv)
         {"shapes", TestShapes}, {"text", TestText}, {"cpubuffer", TestCpuBuffer},
         {"vsync", TestVsync}, {"perf", TestPerf}, {"stress", TestStress}, {"single", TestSingle},
         {"transform", TestTransform}, {"decor", TestDecor}, {"blur", TestBlur}, {"image", TestImage},
-        {"animation", TestAnimation}, {"modes", TestModes},
+        {"animation", TestAnimation}, {"modes", TestModes}, {"hwc", TestHwc},
     };
-    // single и modes в общий прогон не входят: диагностика и смена состояния оборудования
+    // single, modes и hwc в общий прогон не входят: диагностика, смена состояния оборудования,
+    // зависимость от настройки композитора (persist.oneir.composer.device)
     const std::vector<std::string> order = {"screen", "colors", "windows", "shapes", "text", "cpubuffer",
                                             "transform", "decor", "blur", "image", "animation",
                                             "vsync", "perf", "stress"};
