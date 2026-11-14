@@ -570,6 +570,10 @@ void TestHwc()
         node->SetRSUIContext(ctx);
     }
     node->SetBounds(x, y, w, h);
+    // rs_probe_hwc: непрозрачный фон. Без него RS ищет фон окна приложения выше по дереву,
+    // не находит и отключает аппаратный вывод (BACKGROUND_ALPHA: background color alpha < 1).
+    // Так же поступают видеоплееры: чёрный фон под поверхностью.
+    node->SetBackgroundColor(Argb(255, 0, 0, 0));
     node->SetFrame(x, y, w, h);
     g.window->AddChild(node, -1);
     g_keepAlive.push_back(node);
