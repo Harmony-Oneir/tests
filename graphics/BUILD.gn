@@ -31,6 +31,7 @@ ohos_executable("wm_probe") {
     "graphic_2d:librender_service_client",
     "hilog:libhilog",
     "image_framework:image_native",
+    "init:libbegetutil",
     "ipc:ipc_single",
     "window_manager:libdm",
     "window_manager:libwm",
