@@ -53,6 +53,10 @@ using namespace OHOS::Rosen;
 using Clock = std::chrono::steady_clock;
 
 namespace {
+// В OHOS есть свой WMError (graphic_common.h: using WMError = GSError), а окна используют
+// OHOS::Rosen::WMError (wm_common.h). Из-за двух using namespace имя неоднозначно — уточняем.
+using WMError = OHOS::Rosen::WMError;
+
 // ----------------------------------------------------------------------------- общий контекст
 struct Ctx {
     int holdSec = 1;
