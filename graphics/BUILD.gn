@@ -20,6 +20,29 @@ ohos_executable("rs_probe") {
   subsystem_name = "oneir"
 }
 
+# Проверка оконной подсистемы: DisplayManager/ScreenManager (4607), WindowManager (4606), окна.
+ohos_executable("wm_probe") {
+  sources = [ "wm_probe.cpp" ]
+  cflags_cc = [ "-Wno-unused-function" ]
+  external_deps = [
+    "ability_runtime:ability_context_native",
+    "c_utils:utils",
+    "graphic_2d:librender_service_base",
+    "graphic_2d:librender_service_client",
+    "hilog:libhilog",
+    "image_framework:image_native",
+    "ipc:ipc_single",
+    "window_manager:libdm",
+    "window_manager:libwm",
+  ]
+  install_enable = true
+  part_name = "oneir_tests"
+  subsystem_name = "oneir"
+}
+
 group("graphics_tests") {
-  deps = [ ":rs_probe" ]
+  deps = [
+    ":rs_probe",
+    ":wm_probe",
+  ]
 }
