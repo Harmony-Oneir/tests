@@ -11,7 +11,9 @@
     "subsystem": "oneir",
     "syscap": [],
     "features": [],
-    "adapted_system_type": [ "standard" ],
+    "adapted_system_type": [
+      "standard"
+    ],
     "rom": "",
     "ram": "",
     "deps": {
@@ -21,7 +23,10 @@
         "graphic_2d",
         "graphic_surface",
         "hilog",
-        "image_framework"
+        "image_framework",
+        "ability_runtime",
+        "ipc",
+        "window_manager"
       ],
       "third_party": []
     },
