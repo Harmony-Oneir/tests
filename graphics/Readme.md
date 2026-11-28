@@ -112,17 +112,25 @@ wm_probe -h                       # список тестов
 снимком экрана `DisplayManager::GetScreenshot`: цвет в центре окна, на старом месте после перемещения,
 после скрытия.
 
-
 ## Как читать результат
 
-- `FAIL` уже в `display` — служба экранов не работает: проверьте, что SA 4607 есть в `hidumper -ls`
-  и в `foundation.json`.
-- `display` проходит, `rsmatch` падает — DMS не получил экран от RS или получил с другими размерами.
-- `wminfo` падает — нет WMS (4606) в `foundation`.
-- `window` падает на `Create` — в режиме SceneBoard нет SceneBoard, в классическом режиме нет прав
-  на выбранный тип окна (попробуйте другой `--type`).
-- Окно создано и показано, но проверки по снимку падают — службы окон работают, а проблема в отрисовке
-  (RS, Vulkan, composer).
+В начале прогона `wm_probe` печатает состояние оконной подсистемы по параметру `bootevent.wms.ready`.
+Его ставит посредник `MockSessionManagerService` сразу после публикации SA 4606. Пока параметр не
+`true`, тесты `wminfo`, `flistener` и `window` получают `[SKIP]`: это «ещё не готово», а не ошибка, и
+на код возврата не влияет. `--force` выполняет их всё равно.
+
+| Результат | Что значит | Что проверить |
+|---|---|---|
+| `FAIL` уже в `display` | служба экранов не работает | SA 4607 в `hidumper -ls` и в `foundation.json` (`libscreen_session_manager.z.so`), `foundation` в состоянии `running` |
+| `display` проходит, `rsmatch` падает на «RS отвечает» | у RS нет экранов | composer не видит дисплей: есть ли `/dev/dri/card0` и `renderD128`, нет ли `nomodeset` в `/proc/cmdline`, разъём `card0-eDP-1` в состоянии `connected` |
+| `rsmatch`: размеры в DMS и RS не совпадают | DMS получил экран с другим режимом | `wm_probe screens` (режимы экрана) и активный режим в RS |
+| `wminfo`, `flistener`, `window` — `SKIP` | SA 4606 не опубликована | режим SceneBoard: SceneBoard не запущен, это ожидаемо до его установки. `param get bootevent.wms.ready`, в `dmesg` для `SA:4606` только `OpenSo` без `Publish` |
+| `wminfo` — `FAIL` с `WMError 1004` (только с `--force`) | клиент не получил SA 4606 у samgr (`WM_ERROR_SAMGR`) | то же, что строкой выше. Если `bootevent.wms.ready = true`, а ошибка есть — смотреть `libpath` SA 4606 в `foundation.json`: в режиме SceneBoard нужен `libsms.z.so`, а не `libwms.z.so` |
+| `window` падает на `Create` | окно не создано | режим SceneBoard: SceneBoard запущен, но не создал сессию — смотреть его лог. Классический режим: нет прав на выбранный тип окна, попробуйте другой `--type` |
+| окно создано и показано, но проверки по снимку падают | службы окон работают, проблема в отрисовке | RS, Vulkan (`hilog`: `is not available`, `Could not acquire proc`), composer. В QEMU это ожидаемо: Vulkan-драйвер только для Intel |
+| снимок пустой с ненулевым `DmErrorCode` | отказ в снимке экрана | права `ohos.permission.CAPTURE_SCREEN` у вызывающего; сначала они, потом уже отрисовка |
+
+Код возврата: `0` — ошибок нет (пропуски допустимы), `3` — есть `FAIL`, `2` — неизвестный тест.
 
 ---
 
