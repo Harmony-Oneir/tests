@@ -26,6 +26,7 @@
         "image_framework",
         "ability_runtime",
         "ipc",
+        "init",
         "window_manager"
       ],
       "third_party": []
