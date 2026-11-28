@@ -17,9 +17,10 @@
  *         --type <t>   тип окна для теста window: float (по умолчанию), sysfloat, toast, appcomp
  *         --no-capture не делать снимков экрана
  *
- * В режиме SceneBoard (window_manager_use_sceneboard = true) окна создаёт сам SceneBoard:
- * пока его HAP не установлен и не запущен, Window::Create должен вернуть ошибку. Это ожидаемо —
- * тест window тогда показывает, на каком шаге цепочка обрывается.
+ * В режиме SceneBoard (window_manager_use_sceneboard = true) SA 4606 публикуется только после того,
+ * как SceneBoard передаст посреднику (MockSessionManagerService) свой SessionManagerService; посредник
+ * при этом ставит параметр bootevent.wms.ready = true. Пока его нет, тесты wminfo, flistener и window
+ * помечаются SKIP («ещё не готово»), а не FAIL. --force — выполнять их всё равно.
  */
 
 #include <unistd.h>
@@ -38,6 +39,7 @@
 
 #include "display_manager.h"
 #include "dm_common.h"
+#include "parameters.h"
 #include "pixel_map.h"
 #include "screen_manager.h"
 #include "transaction/rs_interfaces.h"
@@ -62,6 +64,7 @@ struct Ctx {
     int holdSec = 1;
     bool capture = true;
     std::string winType = "float";
+    bool force = false;     // выполнять тесты окон, даже если оконная подсистема не готова
     DisplayId display = DISPLAY_ID_INVALID;
     int width = 0;
     int height = 0;
@@ -72,13 +75,22 @@ struct Result {
     std::string name;
     bool ok;
     std::string note;
+    bool skip = false;
 };
 std::vector<Result> g_results;
 
 void Report(const std::string &name, bool ok, const std::string &note = "")
 {
-    g_results.push_back({name, ok, note});
+    g_results.push_back({name, ok, note, false});
     printf("  [%s] %s%s%s\n", ok ? " OK " : "FAIL", name.c_str(), note.empty() ? "" : " — ", note.c_str());
+    fflush(stdout);
+}
+
+// проверка не выполнялась: условие для неё ещё не выполнено (это не ошибка)
+void Skip(const std::string &name, const std::string &note)
+{
+    g_results.push_back({name, true, note, true});
+    printf("  [SKIP] %s — %s\n", name.c_str(), note.c_str());
     fflush(stdout);
 }
 
@@ -106,6 +118,26 @@ void Flush()
 uint32_t Argb(uint8_t a, uint8_t r, uint8_t gg, uint8_t b)
 {
     return (uint32_t(a) << 24) | (uint32_t(r) << 16) | (uint32_t(gg) << 8) | b;
+}
+
+// Оконная подсистема готова, когда посредник опубликовал SA 4606 (в режиме SceneBoard — после запуска
+// SceneBoard). Тогда MockSessionManagerService ставит bootevent.wms.ready = true.
+bool WmsReady()
+{
+    return OHOS::system::GetParameter("bootevent.wms.ready", "false") == "true";
+}
+
+const char *WMS_NOT_READY =
+    "bootevent.wms.ready != true: SA 4606 не опубликована (режим SceneBoard: SceneBoard не запущен)";
+
+// true — тест надо пропустить
+bool SkipIfWmsNotReady(const std::string &name)
+{
+    if (WmsReady() || g.force) {
+        return false;
+    }
+    Skip(name, WMS_NOT_READY);
+    return true;
 }
 
 std::string WmErr(WMError e)
@@ -310,6 +342,9 @@ void TestDisplayListener()
 // ----------------------------------------------------------------------------- тесты: окна
 void TestWmInfo()
 {
+    if (SkipIfWmsNotReady("WindowManager: видимые окна и окна спец. возможностей")) {
+        return;
+    }
     auto &wm = WindowManager::GetInstance();
     std::vector<sptr<WindowVisibilityInfo>> vis;
     auto t0 = Clock::now();
@@ -341,6 +376,9 @@ sptr<FocusListener> g_focus;
 
 void TestFocusListener()
 {
+    if (SkipIfWmsNotReady("подписка на смену фокуса")) {
+        return;
+    }
     g_focus = new FocusListener();
     auto err = WindowManager::GetInstance().RegisterFocusChangedListener(g_focus);
     Report("подписка на смену фокуса", err == WMError::WM_OK, WmErr(err));
@@ -362,6 +400,9 @@ WindowType ParseType(const std::string &t)
 
 void TestWindow()
 {
+    if (SkipIfWmsNotReady("полный цикл окна (Create/Show/Move/Resize/Focus/Hide/Destroy)")) {
+        return;
+    }
     if (g.width <= 0 || g.height <= 0) {
         auto d = DisplayManager::GetInstance().GetDefaultDisplay();
         if (d) {
@@ -515,7 +556,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-h" || a == "--help") {
-            printf("wm_probe [--hold <с>] [--type float|sysfloat|toast|appcomp] [--no-capture] [тест ...]\nтесты:");
+            printf("wm_probe [--hold <с>] [--type float|sysfloat|toast|appcomp] [--no-capture] [--force] "
+                   "[тест ...]\nтесты:");
             for (auto &t : order) printf(" %s", t.c_str());
             printf("\n");
             return 0;
@@ -525,6 +567,8 @@ int main(int argc, char **argv)
             g.winType = argv[++i];
         } else if (a == "--no-capture") {
             g.capture = false;
+        } else if (a == "--force") {
+            g.force = true;
         } else if (tests.count(a)) {
             selected.push_back(a);
         } else {
@@ -540,6 +584,8 @@ int main(int argc, char **argv)
         std::find(selected.begin(), selected.end(), "flistener") == selected.end()) {
         selected.insert(std::find(selected.begin(), selected.end(), "window"), "flistener");
     }
+    printf("оконная подсистема: %s\n", WmsReady() ? "готова (bootevent.wms.ready = true)"
+                                                   : "не готова — тесты окон будут SKIP (--force: выполнить)");
     for (auto &name : selected) {
         printf("== %s\n", name.c_str());
         tests[name]();
@@ -549,10 +595,17 @@ int main(int argc, char **argv)
     }
 
     int fails = 0;
-    for (auto &r : g_results) fails += r.ok ? 0 : 1;
-    printf("\nитого: %zu проверок, %d с ошибками\n", g_results.size(), fails);
+    int skips = 0;
+    for (auto &r : g_results) {
+        fails += r.ok ? 0 : 1;
+        skips += r.skip ? 1 : 0;
+    }
+    printf("\nитого: %zu проверок, %d с ошибками, %d пропущено\n", g_results.size(), fails, skips);
     for (auto &r : g_results) {
         if (!r.ok) printf("  FAIL %s — %s\n", r.name.c_str(), r.note.c_str());
+    }
+    for (auto &r : g_results) {
+        if (r.skip) printf("  SKIP %s — %s\n", r.name.c_str(), r.note.c_str());
     }
     return fails ? 3 : 0;
 }
