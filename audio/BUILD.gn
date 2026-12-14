@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Harmony-Oneir
+# Тестовые программы аудио Oneir.
+import("//build/ohos.gni")
+
+ohos_executable("audio_probe") {
+  sources = [ "audio_probe.cpp" ]
+  external_deps = [
+    "audio_framework:audio_client",
+    "c_utils:utils",
+    "hilog:libhilog",
+  ]
+  install_enable = true
+  part_name = "oneir_tests"
+  subsystem_name = "oneir"
+}
