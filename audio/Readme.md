@@ -9,8 +9,8 @@
 поток `STREAM_USAGE_MUSIC`.
 
 Сборка и заливка:
-    ninja -C out/oneir oneir/tests/audio:audio_probe -w dupbuild=warn
-    hdc file send <out>/audio_probe /data/local/tmp/ ; chmod 755
+- `ninja -C out/oneir oneir/tests/audio:audio_probe -w dupbuild=warn`
+- `hdc file send <out>/audio_probe /data/local/tmp/ ; chmod 755`
 
 Результат:
 - `OK started ... / done: N frames` и слышен тон — весь стек работает;
