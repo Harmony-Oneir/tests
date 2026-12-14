@@ -6,6 +6,7 @@ ohos_executable("audio_probe") {
   sources = [ "audio_probe.cpp" ]
   external_deps = [
     "audio_framework:audio_client",
+    "audio_framework:audio_renderer",
     "c_utils:utils",
     "hilog:libhilog",
   ]
