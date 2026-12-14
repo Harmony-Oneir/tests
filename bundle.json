@@ -1,6 +1,6 @@
 {
   "name": "@oneir/oneir_tests",
-  "description": "Тестовые программы Oneir (графика: rs_probe)",
+  "description": "Тестовые программы Oneir (графика: rs_probe, wm_probe; аудио: audio_probe)",
   "version": "1.0",
   "license": "Apache License 2.0",
   "segment": {
@@ -18,22 +18,24 @@
     "ram": "",
     "deps": {
       "components": [
+        "ability_runtime",
+        "audio_framework",
         "c_utils",
         "eventhandler",
         "graphic_2d",
         "graphic_surface",
         "hilog",
         "image_framework",
-        "ability_runtime",
-        "ipc",
         "init",
+        "ipc",
         "window_manager"
       ],
       "third_party": []
     },
     "build": {
       "sub_component": [
-        "//oneir/tests/graphics:graphics_tests"
+        "//oneir/tests/graphics:graphics_tests",
+        "//oneir/tests/audio:audio_probe"
       ],
       "inner_kits": [],
       "test": []
