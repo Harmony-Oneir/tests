@@ -20,6 +20,9 @@ ohos_executable("rs_probe") {
   subsystem_name = "oneir"
 }
 
+
+
+
 # Проверка оконной подсистемы: DisplayManager/ScreenManager (4607), WindowManager (4606), окна.
 ohos_executable("wm_probe") {
   sources = [ "wm_probe.cpp" ]
@@ -31,7 +34,6 @@ ohos_executable("wm_probe") {
     "graphic_2d:librender_service_client",
     "hilog:libhilog",
     "image_framework:image_native",
-    "init:libbegetutil",
     "ipc:ipc_single",
     "window_manager:libdm",
     "window_manager:libwm",
@@ -41,9 +43,27 @@ ohos_executable("wm_probe") {
   subsystem_name = "oneir"
 }
 
+# Проверка Vulkan-пути RS без RS: OH_NativeBuffer, acquire fence, частичная перерисовка.
+ohos_executable("vk_partial_probe") {
+  sources = [ "vk_partial_probe.cpp" ]
+  cflags_cc = [
+    "-Wno-unused-function",
+    "-Wno-missing-field-initializers",
+  ]
+  external_deps = [
+    "graphic_surface:surface",
+    "vulkan-headers:vulkan_headers",
+    "vulkan-loader:vulkan_loader",
+  ]
+  install_enable = true
+  part_name = "oneir_tests"
+  subsystem_name = "oneir"
+}
+
 group("graphics_tests") {
   deps = [
     ":rs_probe",
+    ":vk_partial_probe",
     ":wm_probe",
   ]
 }
