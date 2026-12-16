@@ -1,6 +1,6 @@
 {
   "name": "@oneir/oneir_tests",
-  "description": "Тестовые программы Oneir (графика: rs_probe, wm_probe; аудио: audio_probe)",
+  "description": "Тестовые программы Oneir (графика: rs_probe, wm_probe, vk_partial_probe; аудио: audio_probe)",
   "version": "1.0",
   "license": "Apache License 2.0",
   "segment": {
@@ -28,6 +28,8 @@
         "image_framework",
         "init",
         "ipc",
+        "vulkan-headers",
+        "vulkan-loader",
         "window_manager"
       ],
       "third_party": []
